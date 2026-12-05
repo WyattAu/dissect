@@ -18,7 +18,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tamper_audit::{AuditChain, AuditEntry};
 
 const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -41,12 +41,15 @@ impl ChainFile {
         serde_json::from_str(&raw).map_err(|e| format!("chain file corrupt: {e}"))
     }
 
-    fn save(&self, path: &PathBuf) -> Result<(), String> {
+    fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        // Atomic replacement (temp + fsync + rename): a crash mid-save
+        // can no longer truncate the evidence chain into permanent
+        // verification failure; the error propagates to the caller.
+        atomic_write::write_atomic(path, json.as_bytes()).map_err(|e| e.to_string())
     }
 }
 
